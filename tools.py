@@ -18,37 +18,29 @@ load_dotenv()
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY")
 
 if not TAVILY_API_KEY:
-    raise ValueError(
-        "TAVILY_API_KEY is missing. "
-        "Please check your .env file."
-    )
+    raise ValueError("TAVILY_API_KEY is missing.")
 
 
 # =====================================================
-# 2. INITIALIZE TAVILY CLIENT
+# 2. INITIALIZE TAVILY
 # =====================================================
 
-tavily = TavilyClient(
-    api_key=TAVILY_API_KEY
-)
+tavily = TavilyClient(api_key=TAVILY_API_KEY)
 
 
 # =====================================================
-# 3. REQUEST CONFIGURATION
+# 3. CONFIGURATION
 # =====================================================
 
 HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 "
-        "(KHTML, like Gecko) "
-        "Chrome/120.0.0.0 Safari/537.36"
-    )
+    "User-Agent": "Mozilla/5.0 ResearchMind/1.0"
 }
 
-REQUEST_TIMEOUT = 20
+REQUEST_TIMEOUT = 10
 
-MAX_CONTENT_LENGTH = 7000
+MAX_CONTENT_LENGTH = 3500
+MAX_SEARCH_RESULTS = 3
+MAX_SEARCH_SNIPPET = 600
 
 
 # =====================================================
@@ -56,12 +48,8 @@ MAX_CONTENT_LENGTH = 7000
 # =====================================================
 
 def validate_url(url: str) -> bool:
-    """
-    Validate HTTP and HTTPS URLs.
-    """
 
     try:
-
         parsed = urlparse(url)
 
         return (
@@ -82,12 +70,8 @@ def validate_url(url: str) -> bool:
 @tool
 def web_search(query: str) -> str:
     """
-    Search the internet using Tavily.
-
-    Returns:
-    - Page titles
-    - Source URLs
-    - Search result snippets
+    Search the web using Tavily.
+    Returns three concise search results with source URLs.
     """
 
     try:
@@ -97,68 +81,34 @@ def web_search(query: str) -> str:
 
         results = tavily.search(
             query=query.strip(),
-            max_results=5,
-            search_depth="advanced",
-            include_answer=True
+            max_results=MAX_SEARCH_RESULTS,
+            search_depth="basic",
+            include_answer=False
         )
 
-        output = []
-
-        # Include Tavily's generated answer when available
-        answer = results.get("answer")
-
-        if answer:
-            output.append(
-                f"SEARCH SUMMARY:\n{answer}"
-            )
-
-        # Extract individual search results
         search_results = results.get("results", [])
 
         if not search_results:
             return "No relevant search results found."
 
-        output.append("\nSEARCH RESULTS:\n")
+        output = []
 
-        for index, result in enumerate(
-            search_results,
-            start=1
-        ):
+        for index, result in enumerate(search_results, start=1):
 
-            title = result.get(
-                "title",
-                "No title available"
-            )
-
-            url = result.get(
-                "url",
-                "No URL available"
-            )
-
-            content = result.get(
-                "content",
-                "No description available"
-            )
-
-            score = result.get("score")
+            title = result.get("title", "Unknown title")
+            url = result.get("url", "")
+            content = result.get("content", "")
 
             output.append(
                 f"""
 SOURCE {index}
 
-Title:
-{title}
+Title: {title}
 
-URL:
-{url}
-
-Relevance Score:
-{score if score is not None else "Not available"}
+URL: {url}
 
 Information:
-{content[:1000]}
-
-----------------------------------------
+{content[:MAX_SEARCH_SNIPPET]}
 """
             )
 
@@ -166,38 +116,24 @@ Information:
 
     except Exception as e:
 
-        return (
-            "WEB SEARCH ERROR: "
-            f"{type(e).__name__}: {str(e)}"
-        )
+        return f"WEB SEARCH ERROR: {type(e).__name__}: {str(e)}"
 
 
 # =====================================================
-# TOOL 2: URL SCRAPER
+# TOOL 2: WEBPAGE SCRAPER
 # =====================================================
 
 @tool
 def scrape_url(url: str) -> str:
     """
-    Scrape a webpage and extract readable text.
-
-    Input:
-    A valid HTTP or HTTPS webpage URL.
-
-    Returns:
-    Clean webpage text and page metadata.
+    Extract concise readable text from a webpage.
     """
 
     try:
 
-        # Validate URL
         if not url or not validate_url(url):
-            return (
-                "INVALID URL: Please provide a valid "
-                "HTTP or HTTPS webpage URL."
-            )
+            return "INVALID URL: Provide a valid HTTP or HTTPS URL."
 
-        # Send HTTP request
         response = requests.get(
             url,
             headers=HEADERS,
@@ -207,142 +143,94 @@ def scrape_url(url: str) -> str:
 
         response.raise_for_status()
 
-        # Check final redirected URL
         if not validate_url(response.url):
-            return "Scraping stopped because the redirect URL is invalid."
+            return "Invalid redirect URL."
 
-        # Check response type
         content_type = response.headers.get(
-            "Content-Type",
-            ""
+            "Content-Type", ""
         ).lower()
 
-        if "text/html" not in content_type and "application/xhtml+xml" not in content_type:
-            return (
-                "UNSUPPORTED CONTENT TYPE: "
-                "The URL did not return an HTML webpage."
-            )
+        if (
+            "text/html" not in content_type
+            and "application/xhtml+xml" not in content_type
+        ):
+            return "Unsupported webpage content type."
 
-        # Parse HTML
         soup = BeautifulSoup(
             response.text,
             "html.parser"
         )
 
-        # Extract page title
         title = (
             soup.title.get_text(strip=True)
             if soup.title
-            else "No title available"
+            else "Unknown title"
         )
 
-        # Remove unwanted elements
         unwanted_tags = [
-            "script",
-            "style",
-            "nav",
-            "footer",
-            "header",
-            "noscript",
-            "iframe",
-            "svg",
-            "form",
-            "button"
+            "script", "style", "nav", "footer",
+            "header", "noscript", "iframe",
+            "svg", "form", "button"
         ]
 
         for tag in soup(unwanted_tags):
             tag.decompose()
 
-        # Remove common unwanted sections
         for element in soup.select(
             ".advertisement, .ads, .sidebar, "
             ".cookie-banner, .popup, .navigation"
         ):
             element.decompose()
 
-        # Extract readable text
         content = soup.get_text(
             separator=" ",
             strip=True
         )
 
         if not content:
-            return "No readable content found on this webpage."
+            return "No readable content found."
 
-        # Limit response size
         content = content[:MAX_CONTENT_LENGTH]
 
         return f"""
-WEBPAGE SCRAPING SUCCESSFUL
+WEBPAGE RESEARCH
 
-Title:
-{title}
+Title: {title}
 
-Source URL:
-{response.url}
+Source URL: {response.url}
 
-HTTP Status:
-{response.status_code}
-
-Extracted Content:
+Content:
 {content}
 """
 
     except requests.exceptions.Timeout:
-
-        return (
-            "SCRAPING TIMEOUT: "
-            "The website took too long to respond."
-        )
+        return "SCRAPING TIMEOUT: Website took too long."
 
     except requests.exceptions.HTTPError as e:
-
-        return (
-            "HTTP ERROR: "
-            f"{str(e)}"
-        )
-
-    except requests.exceptions.ConnectionError:
-
-        return (
-            "CONNECTION ERROR: "
-            "Unable to connect to the website."
-        )
+        return f"HTTP ERROR: {str(e)}"
 
     except requests.exceptions.RequestException as e:
-
-        return (
-            "REQUEST ERROR: "
-            f"{str(e)}"
-        )
+        return f"REQUEST ERROR: {str(e)}"
 
     except Exception as e:
-
-        return (
-            "SCRAPING ERROR: "
-            f"{type(e).__name__}: {str(e)}"
-        )
+        return f"SCRAPING ERROR: {type(e).__name__}: {str(e)}"
 
 
 # =====================================================
-# 5. TEST TAVILY CONNECTION
+# 5. TEST TAVILY
 # =====================================================
 
 def test_tavily_connection():
-    """
-    Test whether Tavily API is working.
-    """
 
     try:
 
         result = tavily.search(
-            query="Artificial Intelligence latest developments",
+            query="Artificial Intelligence developments",
             max_results=1
         )
 
         return {
             "success": True,
-            "message": "Tavily connection successful.",
             "results_found": len(
                 result.get("results", [])
             )
@@ -361,15 +249,10 @@ def test_tavily_connection():
 # =====================================================
 
 def test_scraper():
-    """
-    Test webpage scraping with a public webpage.
-    """
 
-    result = scrape_url.invoke({
+    return scrape_url.invoke({
         "url": "https://example.com"
     })
-
-    return result
 
 
 # =====================================================

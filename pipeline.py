@@ -8,14 +8,35 @@ from agents import (
 
 
 # =====================================================
+# TOKEN / INPUT SIZE PROTECTION
+# =====================================================
+
+MAX_SEARCH_CHARS = 3500
+MAX_SCRAPED_CHARS = 5500
+MAX_CRITIC_CHARS = 9000
+
+
+def limit_text(content, max_chars):
+    """Limit text sent to LLM chains."""
+    if not isinstance(content, str):
+        content = str(content)
+
+    content = content.strip()
+
+    if len(content) > max_chars:
+        return (
+            content[:max_chars]
+            + "\n\n[Content shortened to control model input size.]"
+        )
+
+    return content
+
+
+# =====================================================
 # 1. EXTRACT AGENT RESPONSE
 # =====================================================
 
 def get_content(response):
-    """
-    Safely extract the final meaningful content
-    from a LangChain agent response.
-    """
 
     if isinstance(response, dict):
 
@@ -35,7 +56,6 @@ def get_content(response):
                 for item in content:
 
                     if isinstance(item, dict):
-
                         text = item.get("text")
 
                         if text:
@@ -54,9 +74,6 @@ def get_content(response):
 # =====================================================
 
 def run_agent(agent, prompt):
-    """
-    Execute a LangChain agent and extract its response.
-    """
 
     response = agent.invoke({
         "messages": [
@@ -77,16 +94,6 @@ def run_agent(agent, prompt):
 # =====================================================
 
 def run_research_pipeline(topic: str) -> dict:
-    """
-    Complete research workflow:
-
-    1. Search Agent
-    2. Reader Agent
-    3. Writer Chain
-    4. Critic Chain
-
-    Returns a dictionary containing all results.
-    """
 
     if not isinstance(topic, str) or not topic.strip():
         raise ValueError("Please enter a valid research topic.")
@@ -117,28 +124,29 @@ def run_research_pipeline(topic: str) -> dict:
         search_agent = build_search_agent()
 
         search_prompt = f"""
-        Research the following topic:
+Research the following topic:
 
-        {topic}
+{topic}
 
-        Requirements:
+Requirements:
 
-        1. Find recent and reliable information.
-        2. Search multiple relevant sources.
-        3. Prefer official documentation, research papers,
-           and trusted publications.
-        4. Include source URLs in your response.
-        5. Explain important findings.
-        6. Do not invent sources or facts.
-        """
+1. Find recent and reliable information.
+2. Search multiple relevant sources.
+3. Prefer official documentation, research papers,
+   and trusted publications.
+4. Include source URLs.
+5. Explain important findings.
+6. Never invent sources or facts.
+
+Keep the response concise and focused.
+"""
 
         state["search_results"] = run_agent(
             search_agent,
             search_prompt
         )
 
-        print("\nSEARCH RESULTS:\n")
-        print(state["search_results"])
+        print("\nSEARCH COMPLETED")
 
     except Exception as e:
 
@@ -162,35 +170,39 @@ def run_research_pipeline(topic: str) -> dict:
 
         reader_agent = build_reader_agent()
 
+        limited_search = limit_text(
+            state["search_results"],
+            MAX_SEARCH_CHARS
+        )
+
         reader_prompt = f"""
-        You are a professional research reader.
+You are a professional research reader.
 
-        Research Topic:
-        {topic}
+Research Topic:
+{topic}
 
-        Search Results:
-        {state["search_results"][:10000]}
+Search Results:
+{limited_search}
 
-        Your tasks:
+Tasks:
 
-        1. Identify the most relevant URLs.
-        2. Use the scrape_url tool to read those URLs.
-        3. Extract detailed and useful information.
-        4. Focus on facts, evidence, and technical explanations.
-        5. Include original source URLs.
-        6. Do not invent information.
-        7. If one URL fails, try another relevant URL.
+1. Identify the most relevant URLs.
+2. Use the scrape_url tool to read relevant URLs.
+3. Extract useful technical information.
+4. Focus on facts and evidence.
+5. Include original source URLs.
+6. Never invent information.
+7. If a URL fails, try another relevant URL.
 
-        Return a structured summary of the scraped content.
-        """
+Return a concise, structured research summary.
+"""
 
         state["scraped_content"] = run_agent(
             reader_agent,
             reader_prompt
         )
 
-        print("\nSCRAPED CONTENT:\n")
-        print(state["scraped_content"])
+        print("\nREADER AGENT COMPLETED")
 
     except Exception as e:
 
@@ -198,7 +210,6 @@ def run_research_pipeline(topic: str) -> dict:
         state["error"] = str(e)
 
         print("\nREADER AGENT FAILED:", str(e))
-        print("Continuing with available search results...")
 
         state["scraped_content"] = (
             "URL scraping was unsuccessful.\n\n"
@@ -216,16 +227,38 @@ def run_research_pipeline(topic: str) -> dict:
         print("STEP 3 - WRITER CHAIN")
         print("=" * 60)
 
+        # Limit both inputs before combining them.
+        limited_search = limit_text(
+            state["search_results"],
+            MAX_SEARCH_CHARS
+        )
+
+        limited_scraped = limit_text(
+            state["scraped_content"],
+            MAX_SCRAPED_CHARS
+        )
+
         research_combined = f"""
-        TOPIC:
-        {topic}
+TOPIC:
+{topic}
 
-        SEARCH RESULTS:
-        {state["search_results"]}
+SEARCH RESULTS:
+{limited_search}
 
-        DETAILED SCRAPED CONTENT:
-        {state["scraped_content"]}
-        """
+DETAILED SCRAPED CONTENT:
+{limited_scraped}
+
+INSTRUCTIONS:
+Create a detailed, accurate research report.
+Use the provided evidence and preserve source URLs.
+Do not invent references or findings.
+Avoid repeating the same information.
+"""
+
+        print(
+            "Writer input characters:",
+            len(research_combined)
+        )
 
         writer_result = writer_chain.invoke({
             "topic": topic,
@@ -237,8 +270,7 @@ def run_research_pipeline(topic: str) -> dict:
         if not state["report"].strip():
             raise ValueError("Writer generated an empty report.")
 
-        print("\nFINAL RESEARCH REPORT:\n")
-        print(state["report"])
+        print("\nWRITER CHAIN COMPLETED")
 
     except Exception as e:
 
@@ -260,14 +292,18 @@ def run_research_pipeline(topic: str) -> dict:
         print("STEP 4 - CRITIC CHAIN")
         print("=" * 60)
 
+        limited_report = limit_text(
+            state["report"],
+            MAX_CRITIC_CHARS
+        )
+
         critic_result = critic_chain.invoke({
-            "report": state["report"]
+            "report": limited_report
         })
 
         state["feedback"] = get_content(critic_result)
 
-        print("\nCRITIC FEEDBACK:\n")
-        print(state["feedback"])
+        print("\nCRITIC CHAIN COMPLETED")
 
     except Exception as e:
 
@@ -282,15 +318,12 @@ def run_research_pipeline(topic: str) -> dict:
         )
 
     # =================================================
-    # 5. PIPELINE COMPLETION
+    # STEP 5: PIPELINE COMPLETION
     # =================================================
 
     if state["error"]:
-
         state["status"] = "partial_success"
-
     else:
-
         state["status"] = "success"
 
     print("\n" + "=" * 60)
@@ -302,7 +335,7 @@ def run_research_pipeline(topic: str) -> dict:
 
 
 # =====================================================
-# 6. RUN PIPELINE DIRECTLY FROM TERMINAL
+# 6. RUN DIRECTLY FROM TERMINAL
 # =====================================================
 
 if __name__ == "__main__":
@@ -321,30 +354,21 @@ if __name__ == "__main__":
 
     if result.get("error"):
         print("\nError:", result["error"])
-
-        print(
-            "Failed stage:",
-            result.get("failed_stage")
-        )
+        print("Failed stage:", result.get("failed_stage"))
 
     if result.get("report"):
-
         print("\nFINAL REPORT:\n")
         print(result["report"])
 
     if result.get("feedback"):
-
         print("\nCRITIC FEEDBACK:\n")
         print(result["feedback"])
 
     if result.get("status") == "success":
-
         print("\nResearch completed successfully!")
 
     elif result.get("status") == "partial_success":
-
         print("\nResearch completed with some errors.")
 
     else:
-
         print("\nResearch pipeline failed.")
