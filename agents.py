@@ -10,148 +10,273 @@ from langchain_core.output_parsers import StrOutputParser
 from tools import web_search, scrape_url
 
 
-# ==========================================
-# LOAD ENVIRONMENT VARIABLES
-# ==========================================
+# =====================================================
+# 1. LOAD ENVIRONMENT VARIABLES
+# =====================================================
 
 load_dotenv()
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
+GROQ_MODEL = os.getenv(
+    "GROQ_MODEL",
+    "openai/gpt-oss-120b"
+)
+
 if not GROQ_API_KEY:
     raise ValueError(
-        "GROQ_API_KEY is missing. Please check your .env file."
+        "GROQ_API_KEY is missing. "
+        "Please check your .env file."
     )
 
 
-# ==========================================
-# MODEL SETUP - GROQ
-# ==========================================
+# =====================================================
+# 2. GROQ MODEL CONFIGURATION
+# =====================================================
 
 llm = ChatGroq(
-    model="openai/gpt-oss-120b",
+    model=GROQ_MODEL,
     temperature=0,
-    api_key=GROQ_API_KEY
+    api_key=GROQ_API_KEY,
+    max_retries=2,
+    timeout=60
 )
 
 
-# ==========================================
-# 1. SEARCH AGENT
-# ==========================================
+# =====================================================
+# 3. SEARCH AGENT
+# =====================================================
 
 def build_search_agent():
+    """
+    Creates an AI Search Agent.
+
+    Responsibilities:
+    - Search for relevant information.
+    - Find reliable sources.
+    - Collect source URLs.
+    - Summarize research findings.
+    """
+
     return create_agent(
         model=llm,
         tools=[web_search]
     )
 
 
-# ==========================================
-# 2. READER AGENT
-# ==========================================
+# =====================================================
+# 4. READER AGENT
+# =====================================================
 
 def build_reader_agent():
+    """
+    Creates an AI Reader Agent.
+
+    Responsibilities:
+    - Read webpages.
+    - Scrape relevant URLs.
+    - Extract useful information.
+    - Summarize detailed research.
+    """
+
     return create_agent(
         model=llm,
         tools=[scrape_url]
     )
 
 
-# ==========================================
-# 3. WRITER CHAIN
-# ==========================================
+# =====================================================
+# 5. WRITER CHAIN
+# =====================================================
 
 writer_prompt = ChatPromptTemplate.from_messages([
 
     (
         "system",
-        """You are an expert research writer.
+        """
+        You are an expert AI research writer.
 
-        Write detailed, accurate, professional and
-        well-structured research reports.
+        Your responsibility is to generate detailed,
+        accurate, professional and well-structured
+        research reports.
 
-        Use only the information provided in the research.
-        Do not invent facts, statistics or sources.
+        Follow these rules:
+
+        1. Use only the research information provided.
+        2. Never invent facts, statistics or sources.
+        3. Explain technical concepts clearly.
+        4. Include important findings and evidence.
+        5. Avoid unnecessary repetition.
+        6. Mention limitations when information is missing.
+        7. Maintain a professional research style.
         """
     ),
 
     (
         "human",
-        """Write a detailed research report on the topic below.
+        """
+        Write a detailed research report on the topic below.
 
-Topic: {topic}
+        Topic:
+        {topic}
 
-Research Gathered:
-{research}
+        Research Gathered:
+        {research}
 
-Structure the report as:
+        Follow this report structure:
 
-1. Introduction
-2. Key Findings (minimum 3 well-explained points)
-3. Conclusion
-4. Sources (list all URLs found in the research)
+        1. Introduction
 
-Requirements:
-- Be detailed and factual.
-- Explain technical concepts clearly.
-- Include important findings and evidence.
-- Avoid unnecessary repetition.
-- Maintain a professional research-report style.
-"""
+        2. Key Findings
+           - Finding 1
+           - Finding 2
+           - Finding 3
+           - Additional findings when relevant
+
+        3. Technical Analysis
+
+        4. Conclusion
+
+        5. Sources
+           - List all source URLs available in the research.
+
+        Requirements:
+
+        - Provide at least three well-explained findings.
+        - Be detailed, accurate and factual.
+        - Explain technical concepts clearly.
+        - Include supporting evidence.
+        - Do not fabricate information.
+        - Avoid unnecessary repetition.
+        - Use professional formatting.
+        """
     ),
 
 ])
 
-writer_chain = writer_prompt | llm | StrOutputParser()
+writer_chain = (
+    writer_prompt
+    | llm
+    | StrOutputParser()
+)
 
 
-# ==========================================
-# 4. CRITIC CHAIN
-# ==========================================
+# =====================================================
+# 6. CRITIC CHAIN
+# =====================================================
 
 critic_prompt = ChatPromptTemplate.from_messages([
 
     (
         "system",
-        """You are a sharp and constructive research critic.
+        """
+        You are a strict and constructive AI research critic.
 
-        Evaluate research reports carefully.
+        Your responsibility is to evaluate research reports.
+
+        Carefully analyze:
+
+        - Factual accuracy
+        - Research depth
+        - Quality of findings
+        - Technical explanations
+        - Structure and readability
+        - Source quality
+
         Be honest, analytical and specific.
-        Check factual accuracy, clarity and completeness.
+
+        Do not give unnecessarily high scores.
+        Do not invent errors or unsupported claims.
         """
     ),
 
     (
         "human",
-        """Review the research report below and evaluate it strictly.
+        """
+        Review the research report below and evaluate it strictly.
 
-Report:
-{report}
+        Research Report:
+        {report}
 
-Evaluate:
-- Factual accuracy
-- Research depth
-- Quality of findings
-- Structure and readability
-- Source quality
+        Evaluate the following:
 
-Respond in this exact format:
+        1. Factual accuracy
+        2. Research depth
+        3. Quality of findings
+        4. Structure and readability
+        5. Source quality
+        6. Technical explanations
 
-Score: X/10
+        Respond using this exact format:
 
-Strengths:
-- ...
-- ...
+        Score: X/10
 
-Areas to Improve:
-- ...
-- ...
+        Strengths:
+        - Point 1
+        - Point 2
 
-One line verdict:
-...
-"""
+        Areas to Improve:
+        - Point 1
+        - Point 2
+
+        One line verdict:
+        [Your overall evaluation]
+        """
     ),
 
 ])
 
-critic_chain = critic_prompt | llm | StrOutputParser()
+critic_chain = (
+    critic_prompt
+    | llm
+    | StrOutputParser()
+)
+
+
+# =====================================================
+# 7. MODEL INFORMATION
+# =====================================================
+
+def get_model_info():
+    """
+    Returns the configured model information.
+    """
+
+    return {
+        "provider": "Groq",
+        "model": GROQ_MODEL,
+        "temperature": 0
+    }
+
+
+# =====================================================
+# 8. TEST MODEL CONNECTION
+# =====================================================
+
+def test_model_connection():
+    """
+    Tests whether the Groq model is responding.
+    """
+
+    try:
+
+        response = llm.invoke(
+            "Reply with: ResearchMind AI model connection successful."
+        )
+
+        return {
+            "success": True,
+            "message": response.content
+        }
+
+    except Exception as e:
+
+        return {
+            "success": False,
+            "error": str(e)
+        }
+
+
+# =====================================================
+# END OF AGENTS.PY
+# =====================================================

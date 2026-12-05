@@ -3,13 +3,14 @@ import streamlit as st
 import time
 import html
 import traceback
+import os
 
-from agents import (
-    build_reader_agent,
-    build_search_agent,
-    writer_chain,
-    critic_chain,
-)
+from dotenv import load_dotenv
+
+# Load API keys before importing agents
+load_dotenv()
+
+from pipeline import run_research_pipeline
 
 # --------------------------------------------------
 # PAGE CONFIG
@@ -414,106 +415,55 @@ if run_btn:
 
 
 # --------------------------------------------------
-# EXECUTE FOUR AI AGENTS
+# EXECUTE RESEARCH PIPELINE
 # --------------------------------------------------
 
 if st.session_state.running and not st.session_state.done:
 
     topic_val = st.session_state.topic_input.strip()
 
-    results = st.session_state.results
-
     try:
 
-        # STEP 1: SEARCH AGENT
+        with st.spinner(
+            "ResearchMind is running all four AI stages..."
+        ):
+            result = run_research_pipeline(topic_val)
 
-        if "search" not in results:
+        # Map pipeline.py output keys to the keys used by this UI.
+        results = {
+            "search": result.get("search_results", ""),
+            "reader": result.get("scraped_content", ""),
+            "writer": result.get("report", ""),
+            "critic": result.get("feedback", ""),
+        }
 
-            with st.spinner("🔍 Groq Search Agent is working..."):
+        # Keep only non-empty results.
+        results = {
+            key: value
+            for key, value in results.items()
+            if value and str(value).strip()
+        }
 
-                search_agent = build_search_agent()
+        st.session_state.results = results
 
-                search_response = search_agent.invoke({
-                    "messages": [
-                        (
-                            "user",
-                            f"Find recent, reliable and detailed information "
-                            f"about: {topic_val}"
-                        )
-                    ]
-                })
+        status = result.get("status", "failed")
 
-                results["search"] = get_message_content(search_response)
+        if status == "failed":
+            failed_stage = result.get("failed_stage") or "Research pipeline"
+            error_message = result.get("error") or "Unknown error"
+            st.session_state.error = f"{failed_stage} failed: {error_message}"
 
-                st.session_state.results = results
-
-
-        # STEP 2: READER AGENT
-
-        if "reader" not in results:
-
-            with st.spinner("📄 Reader Agent is scraping resources..."):
-
-                reader_agent = build_reader_agent()
-
-                reader_response = reader_agent.invoke({
-                    "messages": [
-                        (
-                            "user",
-                            f"Based on the following search results about "
-                            f"'{topic_val}', select the most relevant URL "
-                            f"and scrape it for detailed information.\n\n"
-                            f"Search Results:\n{results['search'][:8000]}"
-                        )
-                    ]
-                })
-
-                results["reader"] = get_message_content(reader_response)
-
-                st.session_state.results = results
-
-
-        # STEP 3: WRITER CHAIN
-
-        if "writer" not in results:
-
-            with st.spinner("✍️ Groq Writer is preparing your report..."):
-
-                research_combined = (
-                    f"SEARCH RESULTS:\n{results['search']}\n\n"
-                    f"DETAILED SCRAPED CONTENT:\n{results['reader']}"
-                )
-
-                writer_response = writer_chain.invoke({
-                    "topic": topic_val,
-                    "research": research_combined,
-                })
-
-                results["writer"] = get_chain_output(writer_response)
-
-                st.session_state.results = results
-
-
-        # STEP 4: CRITIC CHAIN
-
-        if "critic" not in results:
-
-            with st.spinner("🧐 Critic Agent is reviewing your report..."):
-
-                critic_response = critic_chain.invoke({
-                    "report": results["writer"]
-                })
-
-                results["critic"] = get_chain_output(critic_response)
-
-                st.session_state.results = results
-
+        elif status == "partial_success":
+            failed_stage = result.get("failed_stage") or "A pipeline stage"
+            error_message = result.get("error") or "Unknown error"
+            st.session_state.error = (
+                f"Partial success — {failed_stage} encountered an error: "
+                f"{error_message}"
+            )
 
         st.session_state.running = False
         st.session_state.done = True
-
         st.rerun()
-
 
     except Exception as e:
 
